@@ -12,7 +12,7 @@ entity top is
         trig : out std_logic;
         option : in std_logic_vector(1 downto 0);
         wind_warning : out STD_LOGIC;
-        low_humid_warning,high_humid_warning,low_temp_warning,high_temp_warning :inout std_logic;
+        low_humid_warning,high_humid_warning,low_temp_warning,high_temp_warning : out std_logic;
         Activator : out std_logic_vector (3 downto 0);
         LED_on : out std_logic_vector (6 downto 0);
         soil_humid : in std_logic;
@@ -41,7 +41,6 @@ architecture behavior of top is
             check : out std_logic
         );
     end component;
-    signal lcd_message: std_logic_vector(2 downto 0);
     signal a: std_logic;
     signal clk1,clk2: std_logic;
     signal harf1,harf2,harf3,harf4 : std_logic_vector(6 downto 0);
@@ -52,7 +51,6 @@ architecture behavior of top is
     signal temp_threshold_high : unsigned(7 downto 0); -- Sýcaklýk üst sýnýrý
     signal air_humid_threshold_low :  unsigned(7 downto 0); -- Nem alt sýnýrý
     signal air_humid_threshold_high :  unsigned(7 downto 0); -- Nem üst sýnýrý
-    signal dht11 : std_logic_vector(39 downto 0);
     signal temp_out, air_humid_out : unsigned(7 downto 0);
 begin
 clk1 <= clk;
@@ -74,57 +72,44 @@ clk2 <= clk;
             trig11 => trig,
             check => a
            );
-    temp_out <=  unsigned(dht11(23 downto 16));
-    air_humid_out <= unsigned(dht11(39 downto 32));
-    process(option, sw_1)
+    -- temp_out and air_humid_out come only from the DHT11 block above. They
+    -- used to be driven a second time from a 'dht11' signal that nothing drove
+    -- (Vivado: "Net dht11 ... does not have driver"), so the warnings were not
+    -- guaranteed to see the sensor reading.
+
+    -- Limits are stored in registers. The old combinational process left a
+    -- latch on every threshold.
+    process(clk)
     begin
-        if  option = "00" then
-            air_humid_threshold_low <= sw_1;   
-        elsif option = "01" then
-            air_humid_threshold_high <= sw_1;          
-        elsif option = "10" then
-            temp_threshold_low <= sw_1;
-        else
-            temp_threshold_high <= sw_1;
+        if rising_edge(clk) then
+            case option is
+                when "00"   => air_humid_threshold_low  <= sw_1;
+                when "01"   => air_humid_threshold_high <= sw_1;
+                when "10"   => temp_threshold_low       <= sw_1;
+                when others => temp_threshold_high      <= sw_1;
+            end case;
         end if;
     end process;
-    process(rst,temp_out,air_humid_out,kurulum)
+    soil_warning <= soil_humid;
+    wind_warning <= a and not rst;
+
+    -- One synchronous process. Before, the clock edge was nested inside
+    -- "if kurulum", the reset did not take priority, and a reading that jumped
+    -- straight from too-low to too-high left both warnings on.
+    process(clk)
     begin
-        soil_warning <= soil_humid;
-        wind_warning <= a;
-        if rst = '1' then
-            lcd_message <= "000";
-            low_temp_warning <= '0';
-            high_temp_warning <= '0';
-            low_humid_warning <= '0';
-            high_humid_warning <= '0';
-            wind_warning <= '0';
-        end if;
-        if kurulum = '1' then
-            if rising_edge(clk) then
-                if temp_out < temp_threshold_low then
-                    low_temp_warning <= '1';
-                elsif temp_out > temp_threshold_high then
-                    high_temp_warning <= '1';
-                else
-                    high_temp_warning <= '0';
-                    low_temp_warning <= '0';
-                end if;
-                --------------
-                if air_humid_out < air_humid_threshold_low then
-                    low_humid_warning <= '1';
-                elsif air_humid_out > air_humid_threshold_high then
-                    high_humid_warning <= '1';
-                else 
-                    high_humid_warning <= '0';
-                    low_humid_warning <= '0';
-                end if;
+        if rising_edge(clk) then
+            if rst = '1' or kurulum = '0' then
+                low_temp_warning   <= '0';
+                high_temp_warning  <= '0';
+                low_humid_warning  <= '0';
+                high_humid_warning <= '0';
+            else
+                if temp_out < temp_threshold_low then low_temp_warning <= '1'; else low_temp_warning <= '0'; end if;
+                if temp_out > temp_threshold_high then high_temp_warning <= '1'; else high_temp_warning <= '0'; end if;
+                if air_humid_out < air_humid_threshold_low then low_humid_warning <= '1'; else low_humid_warning <= '0'; end if;
+                if air_humid_out > air_humid_threshold_high then high_humid_warning <= '1'; else high_humid_warning <= '0'; end if;
             end if;
-        else 
-            high_humid_warning <= '0';
-            low_humid_warning <= '0';
-            high_temp_warning <= '0';
-            low_temp_warning <= '0';
         end if;
     end process;
 end Behavior;
